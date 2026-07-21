@@ -1,0 +1,279 @@
+---
+title: 'Problem Set 2: Income Inequality'
+author: "Rahim Askarov"
+date: "2026-05-01"
+output: pdf_document
+---
+
+```{r setup,include=FALSE}
+knitr::opts_chunk$set(echo=TRUE,warning=FALSE,message=FALSE)
+
+if (!requireNamespace("tidyverse", quietly = TRUE)) {
+  install.packages("tidyverse")
+}
+
+if (!requireNamespace("readxl", quietly = TRUE)) {
+  install.packages("readxl")
+}
+
+if (!requireNamespace("janitor", quietly = TRUE)) {
+  install.packages("janitor")
+}
+
+library(tidyverse)
+library(readxl)
+library(janitor)
+
+if (!dir.exists("outputs")) {
+  dir.create("outputs")
+}
+```
+
+# **SECTION 1 - Data Preparation**
+
+## **1.1 Load Data**
+
+```{r load-data, echo=TRUE, include=TRUE}
+ineq_file <- read_excel("input_data/coreecon_ineq.xlsx")
+
+# Clean column names
+ineq_file <- ineq_file %>%
+  clean_names()
+
+# Display the first few rows
+head(ineq_file)
+
+# Inspect
+str(ineq_file)
+
+# Summary stats
+summary(ineq_file)
+
+# Display column names
+names(ineq_file)
+```
+TWe make sure the data was imported correctly. The `head()` output shows the first rows, `str()` shows the variable types, `summary()` gives basic statistics, and `names()` shows the cleaned column names.
+
+## **1.2 Check for Missing and Negative Values**
+
+We check whether the main variables contain missing or negative values, because missing or negative population and income values would make the Lorenz curve calculations unreliable.
+
+```{r check-missing-negative-values, echo=TRUE, include=TRUE}
+data_quality_check <- ineq_file %>%
+  summarise(
+    missing_country = sum(is.na(country)),
+    missing_year = sum(is.na(year)),
+    missing_group = sum(is.na(group)),
+    missing_population = sum(is.na(population)),
+    missing_income = sum(is.na(income)),
+    negative_population = sum(population < 0, na.rm = TRUE),
+    negative_income = sum(income < 0, na.rm = TRUE)
+  )
+
+data_quality_check
+```
+
+If all missing and negative value counts are zero, then the dataset looks clean enough to continue.
+
+# **SECTION 2 — Basic Sanity Checks**
+
+## **2.1 Compute Total Population and Total Income**
+
+This step calculates the total population and total income for each country-year combination. These totals are necessary because later we will use them to compute population shares and income shares.
+
+```{r country-year-totals, echo=TRUE, include=TRUE}
+country_year_totals <- ineq_file %>%
+  group_by(country, year) %>%
+  summarise(
+    total_population = sum(population, na.rm = TRUE),
+    total_income = sum(income, na.rm = TRUE),
+    number_of_groups = n(),
+    .groups = "drop"
+  )
+
+country_year_totals
+```
+
+The table shows the total population, total income, and number of groups for each country-year. The `number_of_groups` column should be 10 for every country-year because the data are divided into deciles.
+
+## **2.2 Verify Totals Are Consistent Across Groups**
+
+This step checks whether the total population and total income calculations are consistent within each country-year. It also confirms that each country-year has exactly 10 groups.
+
+```{r verify-country-year-totals, echo=TRUE, include=TRUE}
+totals_check <- country_year_totals %>%
+  mutate(
+    has_10_groups = number_of_groups == 10,
+    valid_total_population = total_population > 0,
+    valid_total_income = total_income > 0
+  )
+
+totals_check
+```
+
+If `has_10_groups`, `valid_total_population`, and `valid_total_income` are all `TRUE`, then the country-year totals look consistent. This means the dataset is ready for constructing population and income shares.
+
+# **SECTION 3 — Construct Shares**
+
+## **3.1 Create Population and Income Shares**
+
+This step converts raw population and income values into shares within each country-year. Shares are necessary because countries and years may have different total population and income levels, so using shares makes them comparable.
+
+```{r construct-shares, echo=TRUE, include=TRUE}
+ineq_shares <- ineq_file %>%
+  group_by(country, year) %>%
+  mutate(
+    total_population = sum(population, na.rm = TRUE),
+    total_income = sum(income, na.rm = TRUE),
+    population_share = population / total_population,
+    income_share = income / total_income
+  ) %>%
+  ungroup()
+
+ineq_shares
+```
+
+The new `population_share` variable shows each group’s share of the total population in its country-year. The new `income_share` variable shows each group’s share of the total income in its country-year.
+
+## **3.2 Check That Shares Sum to One**
+
+This step checks whether the population shares + income shares add up to 1 for each country-year. This confirms that the share calculations were done correctly.
+
+```{r check-shares-sum, echo=TRUE, include=TRUE}
+share_check <- ineq_shares %>%
+  group_by(country, year) %>%
+  summarise(
+    total_population_share = sum(population_share, na.rm = TRUE),
+    total_income_share = sum(income_share, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+share_check
+```
+
+The population + income shares sum should be 1 for each country-year. Small rounding differences are ok, but large differences would mean error in calculations.
+
+# **SECTION 4 — Order the Distribution**
+
+## **4.1 Order Groups from Poorest to Richest**
+
+Before constructing the Lorenz curve, the groups must be ordered from poorest to richest. Since group 1 represents the poorest group and group 10 represents the richest group, I arrange the data by country, year, and group.
+
+```{r order-distribution, echo=TRUE, include=TRUE}
+ineq_ordered <- ineq_shares %>%
+  arrange(country, year, group)
+
+ineq_ordered
+```
+
+The data are now ordered from group 1 to group 10 within each country-year. This matters because Lorenz curves are based on cumulative income shares from the poorest part of the population to the richest.
+
+
+# **SECTION 5 — Construct cumulative distributions**
+
+Here we calculate the cumulative population share and income share for each country-year. We do this because the Lorenz curve plots cumulative population on the x-axis and cumulative income on the y-axis.
+
+```{r cumulative-distributions, echo=TRUE, include=TRUE}
+lorenz_data <- ineq_ordered %>%
+  group_by(country, year) %>%
+  mutate(
+    cumulative_population_share = cumsum(population_share),
+    cumulative_income_share = cumsum(income_share)
+  ) %>%
+  ungroup()
+
+lorenz_data
+```
+
+The `cumulative_population_share` variable shows the share of the population accumulated from the poorest group to the richest group. The `cumulative_income_share` variable shows how much total income those groups hold cumulatively.
+
+## **5.2 Add Starting Point for Lorenz Curve**
+
+A Lorenz curve should begin at the origin, where 0% of the population holds 0% of the income. This step adds that starting point for each country-year.
+
+```{r add-lorenz-origin, echo=TRUE, include=TRUE}
+lorenz_origin <- lorenz_data %>%
+  distinct(country, year) %>%
+  mutate(
+    group = 0,
+    population = 0,
+    income = 0,
+    total_population = NA_real_,
+    total_income = NA_real_,
+    population_share = 0,
+    income_share = 0,
+    cumulative_population_share = 0,
+    cumulative_income_share = 0
+  )
+
+lorenz_plot_data <- bind_rows(lorenz_origin, lorenz_data) %>%
+  arrange(country, year, group)
+
+lorenz_plot_data
+```
+
+Adding the origin makes the Lorenz curve complete. The curve now starts at zero and then moves from the poorest group to the richest group.
+
+# **SECTION 6 — Build Lorenz Curve visualization**
+
+## **6.1 Build Lorenz Curve Plot**
+
+This step creates the Lorenz curve visualization. The x-axis shows cumulative population share, the y-axis shows cumulative income share, the dashed 45-degree line represents perfect equality.
+
+```{r lorenz-curve-plot, echo=TRUE, include=TRUE, fig.width=10, fig.height=6}
+lorenz_plot <- ggplot(
+  lorenz_plot_data,
+  aes(
+    x = cumulative_population_share,
+    y = cumulative_income_share,
+    color = factor(year),
+    group = interaction(country, year)
+  )
+) +
+  geom_line(linewidth = 1) +
+  geom_abline(
+    intercept = 0,
+    slope = 1,
+    linetype = "dashed"
+  ) +
+  facet_wrap(~ country) +
+  labs(
+    title = "Lorenz Curves by Country and Year",
+    x = "Cumulative Population Share",
+    y = "Cumulative Income Share",
+    color = "Year"
+  ) +
+  theme_minimal()
+
+lorenz_plot
+```
+
+The 45-degree line shows what the income distribution would look like under perfect equality. Curves farther below this line = greater inequality because the lower parts of the population hold a smaller share of total income.
+
+## **6.2 Save Lorenz Curve Plot**
+
+We are saving the Lorenz curve plot in the `outputs` folder
+
+```{r save-lorenz-plot, echo=TRUE, include=TRUE}
+ggsave(
+  filename = "outputs/lorenz_curve.png",
+  plot = lorenz_plot,
+  width = 12,
+  height = 8,
+  dpi = 600
+)
+```
+
+The Lorenz curve figure is saved in the `outputs` folder as `lorenz_curve.png`.
+
+# **SECTION 7 — Interpretation**
+
+In 2010, Country B appears more unequal because its Lorenz curve is farther below the 45-degree equality line than Country A. This means the lower-income groups in Country B hold a smaller share of total income.
+
+In 2020, Country B also appears more unequal for the same reason. Its curve is more bowed away from the equality line, showing that income is more concentrated among the richer groups.
+
+Over time, inequality seems to change only slightly. If a country’s 2020 curve is farther from the 45-degree line than its 2010 curve, inequality increased; if it is closer to the line, inequality decreased.
+
+The distance from the 45-degree line represents the level of income inequality. The farther the Lorenz curve is from that line, the less equally income is distributed.
+
+A more bowed Lorenz curve implies greater inequality. It shows that the bottom and middle groups receive a smaller share of income, while the top groups receive a larger share.

@@ -1,0 +1,57 @@
+---
+title: "Problem Set 2: Income Inequality"
+author: "Rahim Askarov"
+output: pdf_document
+---
+  
+  ```{r setup,include=FALSE}
+knitr::opts_chunk$set(echo=TRUE,warning=FALSE,message=FALSE)
+
+# Load libraries
+if (!requireNamespace("tidyverse")) {
+  install.packages("tidyverse")
+}
+
+if (!requireNamespace("readxl")) {
+  install.packages("readxl")
+}
+
+if (!requireNamespace("janitor")) {
+  install.packages("janitor")
+}
+
+library(tidyverse)
+library(readxl)
+library(janitor)
+
+if (!dir.exists("outputs")) {
+  dir.create("outputs")
+}
+
+```
+
+# **SECTION 1 — Data Preparation**
+
+## **1.1 Load Data**
+
+```{r load-data, echo=TRUE, include=TRUE}
+ineq_file <- read_excel("input_data/coreecon_ineq.xlsx")
+
+# Clean column names
+ineq_file <- ineq_file %>%
+  clean_names()
+
+# Display the first few rows
+head(ineq_file)
+
+# Inspect
+str(ineq_file)
+
+# Summary stats
+summary(ineq_file)
+
+# Display column names
+names(ineq_file)
+
+
+
